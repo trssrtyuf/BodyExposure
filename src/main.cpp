@@ -1,6 +1,8 @@
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 
+#include "coverage.h"
+
 #include <format>
 #include <set>
 #include <string>
@@ -29,12 +31,16 @@ namespace
 		return RE::PlayerCharacter::GetSingleton();
 	}
 
-	void ListArmor(RE::Actor* a_actor)
+	constexpr auto kDataFile = "Data/SKSE/Plugins/BodyExposure/coverage.json";
+
+	// Lists the worn items and returns them for the readout
+	std::vector<coverage::Worn> ListArmor(RE::Actor* a_actor)
 	{
-		auto base = a_actor->GetActorBase();
-		auto race = a_actor->GetRace();
+		std::vector<coverage::Worn> result;
+		auto                        base = a_actor->GetActorBase();
+		auto                        race = a_actor->GetRace();
 		if (!base || !race) {
-			return;
+			return result;
 		}
 		const int sex = base->GetSex() == RE::SEX::kFemale ? 1 : 0;
 
@@ -47,39 +53,34 @@ namespace
 				continue;
 			}
 			Out(std::format("slot {}: {} [{:08X}]", 30 + bit, armor->GetName(), armor->GetFormID()));
+			coverage::Worn worn{ armor->GetName(), armor->GetSlotMask().underlying(), {} };
 			for (auto addon : armor->armorAddons) {
 				if (addon && addon->IsValidRace(race)) {
-					Out(std::format("    model: {}", addon->bipedModels[sex].GetModel()));
+					const std::string model = addon->bipedModels[sex].GetModel();
+					Out(std::format("    model: {}", model));
+					if (!model.empty()) {
+						worn.models.push_back(model);
+					}
 				}
 			}
+			result.push_back(std::move(worn));
 		}
+		return result;
 	}
 
-	// What is really loaded on the actor, which is what the rays will test later
-	void ListShapes(RE::Actor* a_actor)
+	void ShowReadout(RE::Actor* a_actor, const std::string& a_name, const std::vector<coverage::Worn>& a_worn)
 	{
-		auto root = a_actor->Get3D(false);
-		if (!root) {
-			Out("No 3D loaded for this actor");
+		auto base = a_actor->GetActorBase();
+		if (!base || base->GetSex() != RE::SEX::kFemale) {
+			RE::DebugMessageBox("Body Exposure only knows female bodies so far.");
 			return;
 		}
-
-		Out("-- Loaded mesh shapes --");
-		RE::BSVisit::TraverseScenegraphGeometries(root, [](RE::BSGeometry* a_geometry) {
-			auto& data = a_geometry->GetGeometryRuntimeData();
-			auto  shape = a_geometry->AsTriShape();
-			auto  lighting = netimmerse_cast<RE::BSLightingShaderProperty*>(data.shaderProperty.get());
-
-			const bool skin = lighting && lighting->material &&
-			                  lighting->material->GetFeature() == RE::BSShaderMaterial::Feature::kFaceGenRGBTint;
-
-			Out(std::format("{} | vertices {}{}{}",
-				a_geometry->name.c_str(),
-				shape ? shape->GetTrishapeRuntimeData().vertexCount : 0,
-				skin ? " | SKIN" : "",
-				data.alphaProperty ? " | has transparency settings" : ""));
-			return RE::BSVisit::BSVisitControl::kContinue;
-		});
+		// read again each time, so a new scan needs no restart
+		coverage::Data data;
+		const auto     problem = data.Load(kDataFile);
+		const auto     text = a_name + "\n" + (problem.empty() ? data.Report(a_worn) : problem);
+		Out(text);
+		RE::DebugMessageBox(text.c_str());
 	}
 
 	void Report()
@@ -94,10 +95,7 @@ namespace
 		}
 		const std::string name = actor->GetDisplayFullName();
 		Out(std::format("===== Body Exposure: {} =====", name));
-		ListArmor(actor);
-		ListShapes(actor);
-		const auto note = std::format("Body Exposure: listed {}", name);
-		RE::SendHUDMessage::ShowHUDMessage(note.c_str());
+		ShowReadout(actor, name, ListArmor(actor));
 	}
 
 	class InputSink : public RE::BSTEventSink<RE::InputEvent*>
