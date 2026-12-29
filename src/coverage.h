@@ -138,7 +138,40 @@ namespace coverage
 			}
 		}
 
-		std::string Report(const std::vector<Worn>& a_worn) const
+		struct Counts
+		{
+			std::vector<int>         total, visible, lost;
+			std::vector<std::string> notScanned;
+		};
+
+		// how bare each zone and each group is, in percent; unknown ones are left out
+		std::map<std::string, int> Values(const std::vector<Worn>& a_worn) const
+		{
+			const auto                 c = Count(a_worn);
+			std::map<std::string, int> out;
+			auto                       put = [&](const std::string& a_name, int a_bare, int a_known, int a_total) {
+				if (a_known > 0 && a_known * 2 >= a_total) {  // mostly unknown is unknown
+					out[a_name] = static_cast<int>(std::lround(100.0 * a_bare / a_known));
+				}
+			};
+			for (std::size_t z = 0; z < _zones.size(); ++z) {
+				put(_zones[z], c.visible[z], c.total[z] - c.lost[z], c.total[z]);
+			}
+			for (const auto& [group, names] : _groups) {
+				int bare = 0, known = 0, all = 0;
+				for (const auto& name : names) {
+					if (const auto z = Zone(name); z < _zones.size()) {
+						bare += c.visible[z];
+						known += c.total[z] - c.lost[z];
+						all += c.total[z];
+					}
+				}
+				put(group, bare, known, all);
+			}
+			return out;
+		}
+
+		Counts Count(const std::vector<Worn>& a_worn) const
 		{
 			std::vector<const Item*> items;
 			std::vector<std::string> notScanned;
@@ -190,6 +223,12 @@ namespace coverage
 				}
 				visible[zone] += skin && !covered;
 			}
+			return { total, visible, lost, notScanned };
+		}
+
+		std::string Report(const std::vector<Worn>& a_worn) const
+		{
+			const auto [total, visible, lost, notScanned] = Count(a_worn);
 
 			std::string bare, partly, unsure;
 			auto        add = [](std::string& list, const std::string& what) { list += (list.empty() ? "" : ", ") + what; };
@@ -198,7 +237,7 @@ namespace coverage
 					continue;
 				}
 				const double share = static_cast<double>(visible[z]) / (std::max)(1, total[z] - lost[z]);  // of what we know
-				if (lost[z] == total[z]) {
+				if ((total[z] - lost[z]) * 2 < total[z]) {
 					add(unsure, _zones[z]);
 				} else if (share >= 0.75) {
 					add(bare, _zones[z]);

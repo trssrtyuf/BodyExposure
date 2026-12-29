@@ -2,7 +2,9 @@
 #include <SKSE/SKSE.h>
 
 #include "collect.h"
+#include "comments.h"
 #include "coverage.h"
+#include "worn.h"
 
 #include <format>
 #include <set>
@@ -35,41 +37,6 @@ namespace
 
 	constexpr auto kDataFile = "Data/SKSE/Plugins/BodyExposure/coverage.json";
 
-	// Lists the worn items and returns them for the readout
-	std::vector<coverage::Worn> ListArmor(RE::Actor* a_actor)
-	{
-		std::vector<coverage::Worn> result;
-		auto                        base = a_actor->GetActorBase();
-		auto                        race = a_actor->GetRace();
-		if (!base || !race) {
-			return result;
-		}
-		const int sex = base->GetSex() == RE::SEX::kFemale ? 1 : 0;
-
-		std::set<RE::TESObjectARMO*> seen;
-		Out("-- Worn items --");
-		for (std::uint32_t bit = 0; bit < 32; ++bit) {
-			const auto slot = static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << bit);
-			auto       armor = a_actor->GetWornArmor(slot);
-			if (!armor || !seen.insert(armor).second) {
-				continue;
-			}
-			Out(std::format("slot {}: {} [{:08X}]", 30 + bit, armor->GetName(), armor->GetFormID()));
-			coverage::Worn worn{ armor->GetName(), armor->GetSlotMask().underlying(), {} };
-			for (auto addon : armor->armorAddons) {
-				if (addon && addon->IsValidRace(race)) {
-					const std::string model = addon->bipedModels[sex].GetModel();
-					Out(std::format("    model: {}", model));
-					if (!model.empty()) {
-						worn.models.push_back(model);
-					}
-				}
-			}
-			result.push_back(std::move(worn));
-		}
-		return result;
-	}
-
 	void ShowReadout(RE::Actor* a_actor, const std::string& a_name, const std::vector<coverage::Worn>& a_worn)
 	{
 		auto base = a_actor->GetActorBase();
@@ -81,7 +48,10 @@ namespace
 		coverage::Data data;
 		const auto     problem = data.Load(kDataFile);
 		data.LoadGroups("Data/SKSE/Plugins/BodyExposure/groups.json");
-		const auto     text = a_name + "\n" + (problem.empty() ? data.Report(a_worn) : problem);
+		auto           text = a_name + "\n" + (problem.empty() ? data.Report(a_worn) : problem);
+		if (problem.empty()) {
+			text += "\n" + comments::Explain(data.Values(a_worn));
+		}
 		Out(text);
 		RE::DebugMessageBox(text.c_str());
 	}
@@ -98,7 +68,7 @@ namespace
 		}
 		const std::string name = actor->GetDisplayFullName();
 		Out(std::format("===== Body Exposure: {} =====", name));
-		ShowReadout(actor, name, ListArmor(actor));
+		ShowReadout(actor, name, worn::Get(actor, true));
 	}
 
 	void Collect()
@@ -142,6 +112,7 @@ namespace
 			if (auto input = RE::BSInputDeviceManager::GetSingleton()) {
 				input->AddEventSink(&sink);
 				SKSE::log::info("Ready. Press F10 in game.");
+				comments::Start();
 			}
 		}
 	}
