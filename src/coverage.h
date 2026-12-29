@@ -115,6 +115,29 @@ namespace coverage
 			return "";
 		}
 
+		// Groups are optional: without the file the readout lists single zones only
+		void LoadGroups(const std::string& a_path)
+		{
+			_groups.clear();
+			_always.clear();
+			_groupProblem.clear();
+			std::ifstream file(a_path);
+			if (!file) {
+				return;
+			}
+			try {
+				const auto json = nlohmann::ordered_json::parse(file);
+				for (const auto& [name, zones] : json.at("groups").items()) {
+					_groups.push_back({ name, zones.get<std::vector<std::string>>() });
+				}
+				_always = json.value("always", std::vector<std::string>{});
+			} catch (const std::exception& e) {
+				_groups.clear();
+				_always.clear();
+				_groupProblem = std::string("damaged groups.json: ") + e.what();
+			}
+		}
+
 		std::string Report(const std::vector<Worn>& a_worn) const
 		{
 			std::vector<const Item*> items;
@@ -184,7 +207,8 @@ namespace coverage
 				}
 			}
 
-			std::string out = "Bare: " + (bare.empty() ? "nothing" : bare);
+			std::string out = GroupLines(total, visible, lost);
+			out += "Bare: " + (bare.empty() ? "nothing" : bare);
 			out += "\nPartly: " + (partly.empty() ? "nothing" : partly);
 			if (!unsure.empty()) {
 				out += "\nUnknown: " + unsure;
@@ -196,6 +220,70 @@ namespace coverage
 		}
 
 	private:
+		static std::string Percent(int a_part, int a_whole)
+		{
+			return std::to_string(std::lround(100.0 * a_part / a_whole)) + "%";
+		}
+
+		std::size_t Zone(const std::string& a_name) const
+		{
+			return std::find(_zones.begin(), _zones.end(), a_name) - _zones.begin();
+		}
+
+		std::string GroupLines(const std::vector<int>& total, const std::vector<int>& visible, const std::vector<int>& lost) const
+		{
+			std::string out = _groupProblem.empty() ? "" : _groupProblem + "\n";
+			for (const auto& [group, names] : _groups) {
+				int                                      known = 0, bare = 0, missing = 0;
+				std::vector<std::pair<int, std::string>> parts;
+				for (const auto& name : names) {
+					const auto z = Zone(name);
+					if (z == _zones.size()) {
+						out += "groups.json: no zone called " + name + "\n";
+						continue;
+					}
+					known += total[z] - lost[z];
+					bare += visible[z];
+					missing += lost[z];
+					if (visible[z]) {
+						parts.push_back({ visible[z], name });
+					}
+				}
+				if (!known) {
+					if (missing) {
+						out += group + ": unknown\n";
+					}
+					continue;
+				}
+				out += group + ": " + Percent(bare, known);
+				// name where most of the bare skin is
+				if (bare * 20 >= known && bare * 20 < known * 19) {
+					std::sort(parts.rbegin(), parts.rend());
+					out += " (mostly " + parts[0].second;
+					if (parts.size() > 1 && parts[0].first * 5 < bare * 3) {
+						out += ", " + parts[1].second;
+					}
+					out += ")";
+				}
+				out += "\n";
+			}
+			// zones that matter however small they are
+			std::string flags;
+			for (const auto& name : _always) {
+				const auto z = Zone(name);
+				if (z < _zones.size() && total[z] > lost[z]) {
+					flags += (flags.empty() ? "" : ", ") + name + " " + Percent(visible[z], total[z] - lost[z]);
+				}
+			}
+			if (!flags.empty()) {
+				out += "Watch: " + flags + "\n";
+			}
+			return out;
+		}
+
+		std::vector<std::pair<std::string, std::vector<std::string>>> _groups;
+		std::vector<std::string>                                      _always;
+		std::string                                                   _groupProblem;
 		std::vector<std::string>                         _zones;
 		std::vector<std::pair<std::size_t, std::string>> _points;
 		std::map<std::string, Item>                      _items;

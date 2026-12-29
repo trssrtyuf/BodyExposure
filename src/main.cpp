@@ -78,6 +78,7 @@ namespace
 		// read again each time, so a new scan needs no restart
 		coverage::Data data;
 		const auto     problem = data.Load(kDataFile);
+		data.LoadGroups("Data/SKSE/Plugins/BodyExposure/groups.json");
 		const auto     text = a_name + "\n" + (problem.empty() ? data.Report(a_worn) : problem);
 		Out(text);
 		RE::DebugMessageBox(text.c_str());
