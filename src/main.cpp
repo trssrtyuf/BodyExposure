@@ -1,6 +1,7 @@
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 
+#include "collect.h"
 #include "coverage.h"
 
 #include <format>
@@ -9,7 +10,8 @@
 
 namespace
 {
-	constexpr std::uint32_t kReportKey = 0x44;  // F10
+	constexpr std::uint32_t kReportKey = 0x44;   // F10
+	constexpr std::uint32_t kCollectKey = 0x57;  // F11
 
 	void Out(const std::string& a_line)
 	{
@@ -99,6 +101,13 @@ namespace
 		ShowReadout(actor, name, ListArmor(actor));
 	}
 
+	void Collect()
+	{
+		const auto text = collect::Run();
+		Out(text);
+		RE::DebugMessageBox(text.c_str());
+	}
+
 	class InputSink : public RE::BSTEventSink<RE::InputEvent*>
 	{
 	public:
@@ -115,6 +124,11 @@ namespace
 					button->GetIDCode() == kReportKey) {
 					// run on the game's main thread, not inside input handling
 					SKSE::GetTaskInterface()->AddTask(Report);
+				}
+				if (button && button->IsDown() &&
+					button->GetDevice() == RE::INPUT_DEVICE::kKeyboard &&
+					button->GetIDCode() == kCollectKey) {
+					SKSE::GetTaskInterface()->AddTask(Collect);
 				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
