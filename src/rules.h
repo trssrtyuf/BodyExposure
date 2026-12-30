@@ -22,6 +22,7 @@ namespace rules
 		std::vector<Rule> rules;
 		int               pause = 30;      // seconds between any two comments
 		float             distance = 450;  // game units
+		bool              showText = true;  // the corner notification, besides the voice
 
 		std::string Load(const std::string& a_path)
 		{
@@ -34,6 +35,7 @@ namespace rules
 				const auto json = nlohmann::json::parse(file);
 				pause = json.value("pause_seconds", 30);
 				distance = json.value("distance", 450.0f);
+				showText = json.value("show_text", true);
 				for (const auto& r : json.at("rules")) {
 					rules.push_back({ r.at("name").get<std::string>(), r.value("who", std::string("any")),
 						r.at("when").get<std::map<std::string, int>>(), r.at("lines").get<std::vector<std::string>>() });

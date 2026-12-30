@@ -6,6 +6,7 @@
 
 #include "coverage.h"
 #include "rules.h"
+#include "speech.h"
 #include "worn.h"
 
 #include <chrono>
@@ -147,8 +148,11 @@ namespace comments
 			return;
 		}
 		std::uniform_int_distribution<std::size_t> pick(0, chosen->lines.size() - 1);
-		const auto text = std::format("{}: {}", speaker->GetDisplayFullName(), chosen->lines[pick(random)]);
-		RE::SendHUDMessage::ShowHUDMessage(text.c_str());
+		const auto& line = chosen->lines[pick(random)];
+		const auto  text = std::format("{}: {}", speaker->GetDisplayFullName(), line);
+		if (!speech::Say(speaker, line) || book.showText) {
+			RE::SendHUDMessage::ShowHUDMessage(text.c_str());
+		}
 		SKSE::log::info("comment ({}): {}", chosen->name, text);
 		said[speaker->GetFormID()] = outfit;
 		next = Clock::now() + std::chrono::seconds(book.pause);
