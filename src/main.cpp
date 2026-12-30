@@ -48,9 +48,15 @@ namespace
 		coverage::Data data;
 		const auto     problem = data.Load(kDataFile);
 		data.LoadGroups("Data/SKSE/Plugins/BodyExposure/groups.json");
-		auto           text = a_name + "\n" + (problem.empty() ? data.Report(a_worn) : problem);
+		// someone else: as seen from where you stand. Yourself: all the way round
+		auto           player = RE::PlayerCharacter::GetSingleton();
+		const bool     other = a_actor != player;
+		const auto     view = other ? worn::Seen(a_actor, player) : coverage::View{};
+		const auto*    from = other ? &view : nullptr;
+		auto           text = a_name + (other ? " (from where you stand)" : "") + "\n" +
+		                      (problem.empty() ? data.Report(a_worn, from) : problem);
 		if (problem.empty()) {
-			text += "\n" + comments::Explain(data.Values(a_worn));
+			text += "\n" + comments::Explain(data.Values(a_worn, from));
 		}
 		Out(text);
 		RE::DebugMessageBox(text.c_str());

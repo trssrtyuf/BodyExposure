@@ -77,6 +77,19 @@ namespace coverage
 		return out;
 	}
 
+	// direction from the wearer to the onlooker: x to the wearer's right, y ahead of them
+	struct View
+	{
+		float x = 0, y = 0;
+	};
+
+	struct Point
+	{
+		std::size_t zone = 0;
+		std::string part;
+		float       nx = 0, ny = 0;  // which way the skin faces
+	};
+
 	struct Item
 	{
 		std::vector<std::uint8_t> covers, skin;
@@ -103,7 +116,12 @@ namespace coverage
 				_points.clear();
 				_items.clear();
 				for (const auto& p : json.at("points")) {
-					_points.push_back({ p.at(3).get<std::size_t>(), p.at(4).get<std::string>() });
+					Point point{ p.at(3).get<std::size_t>(), p.at(4).get<std::string>() };
+					if (p.size() > 6) {
+						point.nx = p.at(5).get<float>();
+						point.ny = p.at(6).get<float>();
+					}
+					_points.push_back(point);
 				}
 				for (const auto& [key, v] : json.at("items").items()) {
 					_items[Key(key)] = { Decode(v.at("covers")), Decode(v.at("skin")) };
@@ -140,38 +158,40 @@ namespace coverage
 
 		struct Counts
 		{
-			std::vector<int>         total, visible, lost;
+			std::vector<int>         total, visible, lost, all;  // all: also the points turned away
 			std::vector<std::string> notScanned;
 		};
 
 		// how bare each zone and each group is, in percent; unknown ones are left out
-		std::map<std::string, int> Values(const std::vector<Worn>& a_worn) const
+		std::map<std::string, int> Values(const std::vector<Worn>& a_worn, const View* a_view = nullptr) const
 		{
-			const auto                 c = Count(a_worn);
+			const auto                 c = Count(a_worn, a_view);
 			std::map<std::string, int> out;
-			auto                       put = [&](const std::string& a_name, int a_bare, int a_known, int a_total) {
-				if (a_known > 0 && a_known * 2 >= a_total) {  // mostly unknown is unknown
+			auto                       put = [&](const std::string& a_name, int a_bare, int a_known, int a_total, int a_all) {
+				// mostly unknown is unknown, and a sliver seen from the side or behind says nothing
+				if (a_known > 0 && a_known * 2 >= a_total && a_total * 10 >= a_all * 3) {
 					out[a_name] = static_cast<int>(std::lround(100.0 * a_bare / a_known));
 				}
 			};
 			for (std::size_t z = 0; z < _zones.size(); ++z) {
-				put(_zones[z], c.visible[z], c.total[z] - c.lost[z], c.total[z]);
+				put(_zones[z], c.visible[z], c.total[z] - c.lost[z], c.total[z], c.all[z]);
 			}
 			for (const auto& [group, names] : _groups) {
-				int bare = 0, known = 0, all = 0;
+				int bare = 0, known = 0, total = 0, all = 0;
 				for (const auto& name : names) {
 					if (const auto z = Zone(name); z < _zones.size()) {
 						bare += c.visible[z];
 						known += c.total[z] - c.lost[z];
-						all += c.total[z];
+						total += c.total[z];
+						all += c.all[z];
 					}
 				}
-				put(group, bare, known, all);
+				put(group, bare, known, total, all);
 			}
 			return out;
 		}
 
-		Counts Count(const std::vector<Worn>& a_worn) const
+		Counts Count(const std::vector<Worn>& a_worn, const View* a_view = nullptr) const
 		{
 			std::vector<const Item*> items;
 			std::vector<std::string> notScanned;
@@ -203,12 +223,16 @@ namespace coverage
 				}
 			}
 
-			std::vector<int> total(_zones.size()), visible(_zones.size()), lost(_zones.size());
+			std::vector<int> total(_zones.size()), visible(_zones.size()), lost(_zones.size()), all(_zones.size());
 			for (std::size_t i = 0; i < _points.size(); ++i) {
-				const auto& [zone, part] = _points[i];
+				const auto& [zone, part, nx, ny] = _points[i];
 				const auto slot = part == "hands" ? kHands : part == "feet" ? kFeet : kBody;
 				if (zone >= _zones.size()) {
 					continue;
+				}
+				all[zone]++;
+				if (a_view && (nx != 0 || ny != 0) && nx * a_view->x + ny * a_view->y < 0.2f) {
+					continue;  // turned away from the onlooker
 				}
 				total[zone]++;
 				// without its scan we cannot say what a body, glove or boot item leaves bare
@@ -223,12 +247,12 @@ namespace coverage
 				}
 				visible[zone] += skin && !covered;
 			}
-			return { total, visible, lost, notScanned };
+			return { total, visible, lost, all, notScanned };
 		}
 
-		std::string Report(const std::vector<Worn>& a_worn) const
+		std::string Report(const std::vector<Worn>& a_worn, const View* a_view = nullptr) const
 		{
-			const auto [total, visible, lost, notScanned] = Count(a_worn);
+			const auto [total, visible, lost, all, notScanned] = Count(a_worn, a_view);
 
 			std::string bare, partly, unsure;
 			auto        add = [](std::string& list, const std::string& what) { list += (list.empty() ? "" : ", ") + what; };
@@ -237,6 +261,9 @@ namespace coverage
 					continue;
 				}
 				const double share = static_cast<double>(visible[z]) / (std::max)(1, total[z] - lost[z]);  // of what we know
+				if (total[z] * 10 < all[z] * 3) {
+					continue;  // hardly any of it faces the onlooker
+				}
 				if ((total[z] - lost[z]) * 2 < total[z]) {
 					add(unsure, _zones[z]);
 				} else if (share >= 0.75) {
@@ -324,7 +351,7 @@ namespace coverage
 		std::vector<std::string>                                      _always;
 		std::string                                                   _groupProblem;
 		std::vector<std::string>                         _zones;
-		std::vector<std::pair<std::size_t, std::string>> _points;
+		std::vector<Point>                               _points;
 		std::map<std::string, Item>                      _items;
 	};
 }

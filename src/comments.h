@@ -122,7 +122,6 @@ namespace comments
 			next = Clock::now() + std::chrono::seconds(60);
 			return;
 		}
-		const auto values = data->Values(items);
 
 		RE::Actor*         speaker = nullptr;
 		const rules::Rule* chosen = nullptr;
@@ -136,7 +135,8 @@ namespace comments
 			if (before != said.end() && before->second == outfit) {
 				continue;
 			}
-			const auto rule = book.Find(values, [&](const std::string& who) { return Is(actor.get(), who); });
+			const auto view = worn::Seen(player, actor.get());  // only what faces this onlooker
+			const auto rule = book.Find(data->Values(items, &view), [&](const std::string& who) { return Is(actor.get(), who); });
 			if (rule) {
 				speaker = actor.get();
 				chosen = rule;
